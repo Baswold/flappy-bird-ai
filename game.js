@@ -172,25 +172,26 @@ class Game {
     
     calculateFitness(bird) {
         let fitness = 0;
-        
-        // Base reward for distance traveled (most important for early learning)
-        fitness += bird.x * 1.0;
-        
-        // Huge reward for passing pipes (exponential to encourage pipe clearing)
-        fitness += this.score * this.score * 500;
-        
-        // Bonus for staying alive longer
-        fitness += bird.alive ? 100 : 0;
-        
-        // Small penalty for hitting ground vs pipes (encourage proper flying)
-        if (!bird.alive) {
-            if (bird.y > this.groundY || bird.y < 0) {
-                fitness -= 100; // Ground/ceiling penalty
-            } else {
-                fitness -= 50; // Pipe penalty (less harsh)
-            }
-        }
-        
+
+        // Massive reward for passing pipes (most important)
+        fitness += this.score * this.score * 1000;
+
+        // Significant reward for distance traveled
+        fitness += bird.x * 2.0;
+
+        // Reward for staying alive
+        fitness += bird.alive ? 200 : 0;
+
+        // Bonus for staying near the center (promotes smooth flight)
+        const centerY = this.height / 2;
+        const distanceFromCenter = Math.abs(bird.y - centerY);
+        const centerBonus = Math.max(0, 100 - distanceFromCenter / 2);
+        fitness += centerBonus;
+
+        // Reward for controlled velocity (not too fast or slow)
+        const velocityPenalty = Math.abs(bird.velocity) * 2;
+        fitness = Math.max(0, fitness - velocityPenalty);
+
         return Math.max(1, fitness); // Minimum fitness of 1
     }
     
@@ -254,8 +255,8 @@ class Game {
             pipe.render(this.ctx);
         }
         
-        // Draw birds (with transparency for large populations but keep them visible)
-        this.ctx.globalAlpha = this.birds.length > 100 ? 0.5 : (this.birds.length > 50 ? 0.7 : 1.0);
+        // Draw birds (with transparency for populations)
+        this.ctx.globalAlpha = this.birds.length > 30 ? 0.6 : 0.8;
         for (const bird of this.birds) {
             bird.render(this.ctx);
         }
@@ -277,8 +278,8 @@ class Game {
         document.getElementById('score').textContent = this.score;
         document.getElementById('bestScore').textContent = this.bestScore;
         
-        // Draw neural network visualization in AI mode
-        if (this.isAIMode && this.birds.length > 0) {
+        // Draw neural network visualization (always visible for aesthetics)
+        if (this.birds.length > 0) {
             // Find the best alive bird (or use first bird if all dead)
             const aliveBirds = this.birds.filter(b => b.alive);
             const bestBird = aliveBirds.length > 0 ? aliveBirds[0] : this.birds[0];
@@ -308,9 +309,11 @@ class Game {
                 }
 
                 this.nnVisualizer.update(bestBird.brain, inputs);
-                this.nnVisualizer.render(this.ctx);
             }
         }
+
+        // Always render the visualizer for aesthetics
+        this.nnVisualizer.render(this.ctx);
     }
     
     drawCenteredText(text, y, color, font) {
@@ -446,7 +449,7 @@ class NeuralNetworkVisualizer {
 
         // Network structure
         this.inputCount = 4;
-        this.hiddenCount = 12;
+        this.hiddenCount = 16;
         this.outputCount = 1;
 
         // Spacing
@@ -455,7 +458,7 @@ class NeuralNetworkVisualizer {
 
         // Current network data
         this.inputValues = [0, 0, 0, 0];
-        this.hiddenValues = new Array(12).fill(0);
+        this.hiddenValues = new Array(16).fill(0);
         this.outputValue = 0;
         this.weights = null;
 
@@ -544,8 +547,8 @@ class NeuralNetworkVisualizer {
         for (let i = 0; i < this.inputCount; i++) {
             const inputY = this.getNodeY(i, this.inputCount);
 
-            // Only draw connections to every 3rd hidden node to reduce clutter
-            for (let j = 0; j < this.hiddenCount; j += 3) {
+            // Only draw connections to every 4th hidden node to reduce clutter
+            for (let j = 0; j < this.hiddenCount; j += 4) {
                 const hiddenY = this.getNodeY(j, this.hiddenCount);
                 const weight = this.weights.inputHidden[i][j];
                 this.drawConnection(ctx, inputLayer.x, inputY, hiddenLayer.x, hiddenY, weight);

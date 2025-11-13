@@ -84,7 +84,7 @@ class GeneticAlgorithm {
     initializePopulation() {
         this.population = [];
         for (let i = 0; i < this.populationSize; i++) {
-            const brain = new NeuralNetwork(4, 12, 1); // 4 inputs, 12 hidden neurons, 1 output (larger brain)
+            const brain = new NeuralNetwork(4, 16, 1); // 4 inputs, 16 hidden neurons, 1 output (optimized brain)
             this.population.push(brain);
         }
     }
@@ -112,31 +112,36 @@ class GeneticAlgorithm {
             .map((bird, index) => ({ bird, fitness: fitnessScores[index] }))
             .sort((a, b) => b.fitness - a.fitness);
         
-        // Create new population
+        // Create new population with improved breeding strategy
         const newPopulation = [];
-        
-        // Keep top 20% as elites (no mutation)
-        const eliteCount = Math.floor(this.populationSize * 0.2);
+
+        // Keep top 30% as elites (minimal mutation for diversity)
+        const eliteCount = Math.floor(this.populationSize * 0.3);
         for (let i = 0; i < eliteCount; i++) {
-            newPopulation.push(sortedBirds[i].bird.brain.copy());
+            const elite = sortedBirds[i].bird.brain.copy();
+            if (i > 0) {
+                // Very light mutation for non-best elites to add diversity
+                elite.mutate(this.mutationRate * 0.1);
+            }
+            newPopulation.push(elite);
         }
-        
-        // Create 30% through crossover of top performers
-        const crossoverCount = Math.floor(this.populationSize * 0.3);
+
+        // Create 40% through crossover of top performers
+        const crossoverCount = Math.floor(this.populationSize * 0.4);
         for (let i = 0; i < crossoverCount; i++) {
-            const parent1 = this.selectParent(sortedBirds.slice(0, Math.floor(this.populationSize * 0.3)));
-            const parent2 = this.selectParent(sortedBirds.slice(0, Math.floor(this.populationSize * 0.3)));
+            const parent1 = this.selectParent(sortedBirds.slice(0, Math.floor(this.populationSize * 0.4)));
+            const parent2 = this.selectParent(sortedBirds.slice(0, Math.floor(this.populationSize * 0.4)));
             const child = this.crossover(parent1, parent2);
-            child.mutate(this.mutationRate * 0.5); // Light mutation for crossover children
+            child.mutate(this.mutationRate * 0.3); // Moderate mutation for crossover children
             newPopulation.push(child);
         }
-        
-        // Create remaining 50% through mutation of good performers
+
+        // Create remaining 30% through mutation of good performers
         const remainingCount = this.populationSize - newPopulation.length;
         for (let i = 0; i < remainingCount; i++) {
-            const parent = this.selectParent(sortedBirds.slice(0, Math.floor(this.populationSize * 0.5)));
+            const parent = this.selectParent(sortedBirds.slice(0, Math.floor(this.populationSize * 0.6)));
             const child = parent.copy();
-            child.mutate(this.mutationRate);
+            child.mutate(this.mutationRate * 1.5); // Stronger mutation for exploration
             newPopulation.push(child);
         }
         
@@ -202,10 +207,10 @@ class GeneticAlgorithm {
 class AIController {
     constructor(game) {
         this.game = game;
-        this.geneticAlgorithm = new GeneticAlgorithm(200, 0.2); // 200 birds, 20% mutation rate
+        this.geneticAlgorithm = new GeneticAlgorithm(50, 0.15); // 50 birds, 15% mutation rate
         this.isTraining = false;
         this.generationTimer = 0;
-        this.maxGenerationTime = 5000; // 5 seconds max per generation (faster training)
+        this.maxGenerationTime = 8000; // 8 seconds max per generation (more time with fewer birds)
         this.setupEventListeners();
     }
     
@@ -243,7 +248,7 @@ class AIController {
     
     resetAI() {
         this.stopTraining();
-        this.geneticAlgorithm = new GeneticAlgorithm(200, 0.2);
+        this.geneticAlgorithm = new GeneticAlgorithm(50, 0.15);
         this.updateUI();
     }
     
@@ -279,10 +284,9 @@ class AIController {
                 if (bird.brain) {
                     const inputs = this.getInputsForBird(bird);
                     const output = bird.brain.predict(inputs);
-                    
-                    // More sensitive jump threshold and add randomness for diversity
-                    const jumpThreshold = 0.5 + (Math.random() - 0.5) * 0.1; // 0.45 to 0.55
-                    if (output > jumpThreshold) {
+
+                    // Deterministic jump threshold for consistent learning
+                    if (output > 0.5) {
                         bird.jump();
                     }
                     decisionsCount++;
