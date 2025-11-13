@@ -24,7 +24,15 @@ class Game {
         
         this.birds = [];
         this.isAIMode = false;
-        
+
+        // Neural network visualizer (top right corner)
+        this.nnVisualizer = new NeuralNetworkVisualizer(
+            this.width - 180,  // x position (180px from right)
+            10,                // y position
+            170,               // width
+            250                // height
+        );
+
         this.setupEventListeners();
     }
     
@@ -269,18 +277,39 @@ class Game {
         document.getElementById('score').textContent = this.score;
         document.getElementById('bestScore').textContent = this.bestScore;
         
-        // Debug info in top-right corner (when in AI mode)
-        if (this.isAIMode) {
-            this.ctx.fillStyle = '#ffffff';
-            this.ctx.font = '12px Arial';
-            this.ctx.fillText(`Pipes: ${this.pipes.length}`, this.width - 100, 30);
-            this.ctx.fillText(`Timer: ${this.pipeSpawnTimer}`, this.width - 100, 45);
-            this.ctx.fillText(`State: ${this.gameState}`, this.width - 100, 60);
-            
-            // Show learning progress
-            const aliveBirds = this.birds.filter(b => b.alive).length;
-            this.ctx.fillStyle = aliveBirds > 100 ? '#4CAF50' : aliveBirds > 50 ? '#FFC107' : '#F44336';
-            this.ctx.fillText(`Alive: ${aliveBirds}/${this.birds.length}`, this.width - 100, 75);
+        // Draw neural network visualization in AI mode
+        if (this.isAIMode && this.birds.length > 0) {
+            // Find the best alive bird (or use first bird if all dead)
+            const aliveBirds = this.birds.filter(b => b.alive);
+            const bestBird = aliveBirds.length > 0 ? aliveBirds[0] : this.birds[0];
+
+            if (bestBird && bestBird.brain) {
+                // Get inputs for the best bird (same as AIController does)
+                const nextPipe = this.getNextPipe(bestBird);
+                let inputs;
+
+                if (!nextPipe) {
+                    inputs = [
+                        bestBird.y / this.height,
+                        (bestBird.velocity + 15) / 30,
+                        1.0,
+                        0.5
+                    ];
+                } else {
+                    const gapCenter = (nextPipe.topHeight + nextPipe.bottomY) / 2;
+                    inputs = [
+                        bestBird.y / this.height,
+                        (bestBird.velocity + 15) / 30,
+                        Math.max(0, (nextPipe.x - bestBird.x)) / this.width,
+                        gapCenter / this.height
+                    ];
+                    // Clamp inputs
+                    inputs = inputs.map(input => Math.max(0, Math.min(1, isNaN(input) ? 0.5 : input)));
+                }
+
+                this.nnVisualizer.update(bestBird.brain, inputs);
+                this.nnVisualizer.render(this.ctx);
+            }
         }
     }
     
@@ -384,26 +413,209 @@ class Pipe {
         this.passed = false;
         this.speed = 3;
     }
-    
+
     update() {
         this.x -= this.speed;
     }
-    
+
     render(ctx) {
         // Draw top pipe
         ctx.fillStyle = '#4caf50';
         ctx.fillRect(this.x, 0, this.width, this.topHeight);
-        
+
         // Draw top pipe cap
         ctx.fillStyle = '#2e7d32';
         ctx.fillRect(this.x - 5, this.topHeight - 30, this.width + 10, 30);
-        
+
         // Draw bottom pipe
         ctx.fillStyle = '#4caf50';
         ctx.fillRect(this.x, this.bottomY, this.width, ctx.canvas.height - this.bottomY);
-        
+
         // Draw bottom pipe cap
         ctx.fillStyle = '#2e7d32';
         ctx.fillRect(this.x - 5, this.bottomY, this.width + 10, 30);
+    }
+}
+
+class NeuralNetworkVisualizer {
+    constructor(x, y, width, height) {
+        this.x = x;
+        this.y = y;
+        this.width = width;
+        this.height = height;
+
+        // Network structure
+        this.inputCount = 4;
+        this.hiddenCount = 12;
+        this.outputCount = 1;
+
+        // Spacing
+        this.nodeRadius = 8;
+        this.layerSpacing = this.width / 3;
+
+        // Current network data
+        this.inputValues = [0, 0, 0, 0];
+        this.hiddenValues = new Array(12).fill(0);
+        this.outputValue = 0;
+        this.weights = null;
+
+        // Labels
+        this.inputLabels = ['Y Pos', 'Velocity', 'Dist', 'Gap'];
+    }
+
+    update(brain, inputs) {
+        if (!brain || !inputs) {
+            return;
+        }
+
+        this.inputValues = inputs;
+
+        // Get network weights and calculate activations
+        try {
+            // Get hidden layer values
+            const inputTensor = tf.tensor2d([inputs]);
+            const hiddenInputs = inputTensor.matMul(brain.weightsInputHidden).add(brain.biasHidden);
+            const hiddenOutputs = hiddenInputs.sigmoid();
+            this.hiddenValues = Array.from(hiddenOutputs.dataSync());
+
+            // Get output value
+            const finalInputs = hiddenOutputs.matMul(brain.weightsHiddenOutput).add(brain.biasOutput);
+            const finalOutputs = finalInputs.sigmoid();
+            this.outputValue = finalOutputs.dataSync()[0];
+
+            // Store weights for visualization
+            this.weights = {
+                inputHidden: brain.weightsInputHidden.arraySync(),
+                hiddenOutput: brain.weightsHiddenOutput.arraySync()
+            };
+
+            inputTensor.dispose();
+            hiddenInputs.dispose();
+            hiddenOutputs.dispose();
+            finalInputs.dispose();
+            finalOutputs.dispose();
+        } catch (e) {
+            console.error('Error updating network visualization:', e);
+        }
+    }
+
+    render(ctx) {
+        // Background
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillRect(this.x, this.y, this.width, this.height);
+
+        // Title
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('Neural Network', this.x + this.width / 2, this.y + 20);
+
+        // Calculate layer positions
+        const layers = [
+            { count: this.inputCount, x: this.x + 30, values: this.inputValues, label: 'Input' },
+            { count: this.hiddenCount, x: this.x + this.width / 2, values: this.hiddenValues, label: 'Hidden' },
+            { count: this.outputCount, x: this.x + this.width - 30, values: [this.outputValue], label: 'Output' }
+        ];
+
+        // Draw connections first (so they appear behind nodes)
+        if (this.weights) {
+            this.drawConnections(ctx, layers);
+        }
+
+        // Draw nodes
+        for (const layer of layers) {
+            this.drawLayer(ctx, layer);
+        }
+
+        // Draw output label
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '10px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(this.outputValue > 0.5 ? 'JUMP!' : 'wait', layers[2].x, this.y + this.height - 10);
+    }
+
+    drawConnections(ctx, layers) {
+        // Input to Hidden connections
+        const inputLayer = layers[0];
+        const hiddenLayer = layers[1];
+        const outputLayer = layers[2];
+
+        // Draw input-hidden connections (sampled for performance)
+        for (let i = 0; i < this.inputCount; i++) {
+            const inputY = this.getNodeY(i, this.inputCount);
+
+            // Only draw connections to every 3rd hidden node to reduce clutter
+            for (let j = 0; j < this.hiddenCount; j += 3) {
+                const hiddenY = this.getNodeY(j, this.hiddenCount);
+                const weight = this.weights.inputHidden[i][j];
+                this.drawConnection(ctx, inputLayer.x, inputY, hiddenLayer.x, hiddenY, weight);
+            }
+        }
+
+        // Draw hidden-output connections
+        for (let i = 0; i < this.hiddenCount; i++) {
+            const hiddenY = this.getNodeY(i, this.hiddenCount);
+            const outputY = this.getNodeY(0, this.outputCount);
+            const weight = this.weights.hiddenOutput[i][0];
+            this.drawConnection(ctx, hiddenLayer.x, hiddenY, outputLayer.x, outputY, weight);
+        }
+    }
+
+    drawConnection(ctx, x1, y1, x2, y2, weight) {
+        const strength = Math.abs(weight);
+        const alpha = Math.min(0.5, strength * 0.5);
+
+        ctx.strokeStyle = weight > 0 ? `rgba(76, 175, 80, ${alpha})` : `rgba(244, 67, 54, ${alpha})`;
+        ctx.lineWidth = Math.min(2, strength * 2);
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+    }
+
+    drawLayer(ctx, layer) {
+        const startY = this.y + 40;
+        const availableHeight = this.height - 80;
+        const spacing = layer.count > 1 ? availableHeight / (layer.count - 1) : 0;
+
+        ctx.font = '9px Arial';
+        ctx.textAlign = 'center';
+
+        for (let i = 0; i < layer.count; i++) {
+            const nodeY = layer.count === 1 ? startY + availableHeight / 2 : startY + i * spacing;
+            const value = layer.values[i] || 0;
+
+            // Draw node
+            const intensity = Math.min(255, Math.floor(value * 255));
+            ctx.fillStyle = `rgb(${intensity}, ${intensity}, ${255})`;
+            ctx.beginPath();
+            ctx.arc(layer.x, nodeY, this.nodeRadius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Draw node border
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            // Draw input labels
+            if (layer.label === 'Input' && i < this.inputLabels.length) {
+                ctx.fillStyle = '#ffffff';
+                ctx.textAlign = 'right';
+                ctx.fillText(this.inputLabels[i], layer.x - 15, nodeY + 3);
+            }
+        }
+    }
+
+    getNodeY(index, totalNodes) {
+        const startY = this.y + 40;
+        const availableHeight = this.height - 80;
+
+        if (totalNodes === 1) {
+            return startY + availableHeight / 2;
+        }
+
+        const spacing = availableHeight / (totalNodes - 1);
+        return startY + index * spacing;
     }
 }
